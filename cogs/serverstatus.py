@@ -37,8 +37,6 @@ def build_embed(status: dict | None) -> discord.Embed:
             if online > len(names):
                 listed += f"\n…and {online - len(names)} more"
             embed.add_field(name="Online now", value=listed[:1024], inline=False)
-        elif online == 0:
-            embed.add_field(name="Online now", value="Nobody, hop on!", inline=False)
 
     embed.add_field(name="Address", value=f"`{DISPLAY_ADDRESS}`", inline=False)
     embed.add_field(name="Last updated", value=f"<t:{int(now.timestamp())}:R>", inline=False)
