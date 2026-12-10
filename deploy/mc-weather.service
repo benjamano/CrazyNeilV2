@@ -1,0 +1,17 @@
+[Unit]
+Description=Minecraft weather endpoint (LAN only, port 8101)
+After=network-online.target
+
+[Service]
+User=minecraft
+Group=minecraft
+ExecStart=/usr/bin/python3 /usr/local/bin/mc-weather
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
