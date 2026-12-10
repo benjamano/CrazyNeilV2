@@ -1,4 +1,5 @@
 import os
+import aiohttp
 import discord
 from datetime import datetime, timezone
 from discord.ext import commands, tasks
@@ -14,9 +15,41 @@ STATUS_PORT = int(os.getenv("MC_STATUS_PORT", "25565"))
 DISPLAY_ADDRESS = os.getenv("MC_STATUS_DISPLAY_ADDRESS", "mc.benjaminmercer.co.uk")
 MESSAGE_ID_FILE = "statusMessageId.txt"
 EMBED_TITLE = "Minecraft Server Status"
+# LAN-only endpoint on the Minecraft container (mc-weather.service). Set to "" to disable.
+WEATHER_URL = os.getenv("MC_WEATHER_URL", "http://192.168.0.118:8101/weather")
+
+WEATHER_LABELS = {
+    "clear": ("☀️ Clear", "rain in"),
+    "rain": ("🌧️ Raining", "clears in"),
+    "thunder": ("⛈️ Thunderstorm", "clears in"),
+}
 
 
-def build_embed(status: dict | None) -> discord.Embed:
+async def fetch_weather() -> dict | None:
+    if not WEATHER_URL:
+        return None
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as session:
+            async with session.get(WEATHER_URL) as resp:
+                if resp.status != 200:
+                    return None
+                return await resp.json()
+    except Exception as e:
+        print(f"Minecraft weather fetch failed ({type(e).__name__}): {e}")
+        return None
+
+
+def format_weather(weather: dict) -> str:
+    label, change_word = WEATHER_LABELS.get(weather.get("weather"), ("❔ Unknown", None))
+    seconds = weather.get("changes_in_s")
+    # Game time only passes while someone is online (the server pauses when empty).
+    if change_word and seconds:
+        minutes = max(1, round(seconds / 60))
+        label += f" ({change_word} ~{minutes} min)"
+    return label
+
+
+def build_embed(status: dict | None, weather: dict | None = None) -> discord.Embed:
     now = datetime.now(timezone.utc)
 
     if status is None:
@@ -32,6 +65,8 @@ def build_embed(status: dict | None) -> discord.Embed:
         embed.add_field(name="Status", value="🟢 Online", inline=True)
         embed.add_field(name="Players", value=f"{online}/{maximum}", inline=True)
         embed.add_field(name="Version", value=(status.get("version", {}) or {}).get("name", "?"), inline=True)
+        if weather:
+            embed.add_field(name="Weather", value=format_weather(weather), inline=False)
         if names:
             listed = "\n".join(f"- {discord.utils.escape_markdown(n)}" for n in names)
             if online > len(names):
@@ -94,7 +129,8 @@ class ServerStatus(commands.Cog):
             print(f"Minecraft status ping failed ({type(e).__name__}): {e}")
             status = None
 
-        embed = build_embed(status)
+        weather = await fetch_weather() if status is not None else None
+        embed = build_embed(status, weather)
 
         try:
             if self.message is None:
