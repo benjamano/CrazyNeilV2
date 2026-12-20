@@ -1,7 +1,9 @@
+import asyncio
 import os
+import shutil
+import tempfile
 from datetime import datetime, timedelta, timezone
 
-import anthropic
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -10,7 +12,11 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Summarises recent chat in a channel so nobody has to scroll through 500 messages.
-MODEL = os.getenv("SUMMARY_MODEL", "claude-opus-5-5")
+# Runs through the Claude Code CLI (`claude -p`), logged in with a Claude subscription
+# via `claude setup-token` -> CLAUDE_CODE_OAUTH_TOKEN in .env. No API key needed.
+CLAUDE_BIN = os.getenv("CLAUDE_BIN") or shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
+MODEL = os.getenv("SUMMARY_MODEL", "opus")
+TIMEOUT_S = 180
 MAX_MESSAGES = int(os.getenv("SUMMARY_MAX_MESSAGES", "3000"))
 MAX_HOURS = 168  # one week
 EMBED_LIMIT = 4096
@@ -55,10 +61,6 @@ def format_message(message: discord.Message) -> str | None:
 class Summarise(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
-        self.client = anthropic.AsyncAnthropic()
-
-    async def cog_unload(self):
-        await self.client.close()
 
     async def _collect(self, channel, hours: int) -> tuple[list[str], bool]:
         cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
@@ -77,23 +79,34 @@ class Summarise(commands.Cog):
 
     async def _summarise(self, channel_name: str, hours: int, lines: list[str], truncated: bool) -> str:
         note = " (only the most recent messages are included)" if truncated else ""
-        transcript = "\n".join(lines)
-        response = await self.client.beta.messages.create(
-            model=MODEL,
-            max_tokens=4000,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            output_config={"effort": "low"},
-            system=SYSTEM_PROMPT,
-            messages=[{
-                "role": "user",
-                "content": f"Here are the last {hours} hours of #{channel_name}{note}:\n\n"
-                           f"<chat>\n{transcript}\n</chat>\n\nSummarise what I missed.",
-            }],
-        )
-        if response.stop_reason == "refusal":
-            return "Crazy Neil refused to summarise this one. You'll have to actually read it, sorry."
-        return "".join(b.text for b in response.content if b.type == "text").strip()
+        prompt = (f"Here are the last {hours} hours of #{channel_name}{note}:\n\n"
+                  f"<chat>\n" + "\n".join(lines) + "\n</chat>\n\nSummarise what I missed.")
+
+        # Empty temp dir as cwd so Claude Code picks up no project files; no tools, no MCP.
+        with tempfile.TemporaryDirectory() as workdir:
+            proc = await asyncio.create_subprocess_exec(
+                CLAUDE_BIN, "-p",
+                "--model", MODEL,
+                "--system-prompt", SYSTEM_PROMPT,
+                "--tools", "",
+                "--strict-mcp-config",
+                "--no-session-persistence",
+                "--output-format", "text",
+                cwd=workdir,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), TIMEOUT_S)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+                raise RuntimeError("claude timed out")
+
+        if proc.returncode != 0:
+            raise RuntimeError(f"claude exited {proc.returncode}: {err.decode(errors='replace')[-500:]}")
+        return out.decode(errors="replace").strip()
 
     @commands.hybrid_command(name="summarise", aliases=["summarize", "catchup"],
                              description="Summarise what you missed in a channel")
@@ -127,7 +140,7 @@ class Summarise(commands.Cog):
 
         try:
             summary = await self._summarise(channel.name, hours, lines, truncated)
-        except anthropic.APIError as e:
+        except (RuntimeError, OSError) as e:
             print(f"Summary request failed ({type(e).__name__}): {e}")
             await ctx.send("Couldn't reach the AI right now, try again in a bit.", ephemeral=True)
             return
