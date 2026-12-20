@@ -38,6 +38,7 @@ async def Help(ctx):
         **oioi OnlinePlayers** - List the currently online server players
         **oioi Playtime** - Show playtime of server's players today
         **/summarise** (or **oioi summarise**) - AI summary of the last 24h of chat. Optional: hours, channel, public
+        **/buzz** (or **oioi buzz**) - Get Ben's attention: his Alexas announce that you're trying to reach him (not 11pm-7am)
         """,
         color=discord.Color.blue()
     )
