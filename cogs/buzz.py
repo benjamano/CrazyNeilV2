@@ -14,7 +14,7 @@ load_dotenv()
 # /buzz - lets friends get Ben's attention at home. Crazy Neil POSTs the caller's name to a
 # Home Assistant webhook, and every Echo announces "<name> on Discord is trying to get hold of you".
 # Only the name is sent; the sentence is fixed in HA (packages/discord_buzz.yaml), so nobody can
-# make the Echos say anything else. HA also enforces quiet hours, guest mode and a 1-minute limit.
+# make the Echos say anything else. HA also enforces quiet hours, guest mode, Ben being home and a 1-minute limit.
 WEBHOOK_URL = os.getenv("HA_BUZZ_WEBHOOK_URL", "")
 TZ = ZoneInfo("Europe/London")
 QUIET_START = dtime(23, 0)
@@ -91,7 +91,10 @@ class Buzz(commands.Cog):
 
         self.last_by_user[ctx.author.id] = now
         self.last_global = now
-        await ctx.send(f"📢 Buzzed Ben - his Alexas will say **{name} on Discord is trying to get hold of you**.")
+        # HA only announces when Ben's home (and not in guest mode). The bot can't see that, and
+        # shouldn't tell people whether he's in, so the reply stays neutral.
+        await ctx.send(f"📢 Buzz sent - if Ben's home, his Alexas will say "
+                       f"**{name} on Discord is trying to get hold of you**.")
 
 
 async def setup(bot):
