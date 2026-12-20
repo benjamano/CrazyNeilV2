@@ -113,9 +113,10 @@ class Summarise(commands.Cog):
     @app_commands.describe(
         hours="How far back to look, in hours (default 24)",
         channel="Channel to summarise (defaults to this one)",
+        public="Post the summary for everyone to see (default: only you can see it)",
     )
     async def summarise(self, ctx: commands.Context, hours: int = 24,
-                        channel: discord.TextChannel | None = None):
+                        channel: discord.TextChannel | None = None, public: bool = False):
         hours = max(1, min(hours, MAX_HOURS))
         channel = channel or ctx.channel
 
@@ -124,25 +125,26 @@ class Summarise(commands.Cog):
             await ctx.send("You can't see that channel, so neither can I.", ephemeral=True)
             return
 
-        # Slash command: only the caller sees the reply, so no one can give you grief for asking.
-        await ctx.defer(ephemeral=True)
+        # By default only the caller sees the reply, so no one can give you grief for asking.
+        # (Prefix commands like `oioi summarise` can't be private, so they're always public.)
+        await ctx.defer(ephemeral=not public)
 
         try:
             lines, truncated = await self._collect(channel, hours)
         except discord.Forbidden:
-            await ctx.send(f"I don't have permission to read {channel.mention}.", ephemeral=True)
+            await ctx.send(f"I don't have permission to read {channel.mention}.", ephemeral=not public)
             return
 
         if not lines:
             await ctx.send(f"Nothing's been said in {channel.mention} in the last {hours}h. You've missed nothing.",
-                           ephemeral=True)
+                           ephemeral=not public)
             return
 
         try:
             summary = await self._summarise(channel.name, hours, lines, truncated)
         except (RuntimeError, OSError) as e:
             print(f"Summary request failed ({type(e).__name__}): {e}")
-            await ctx.send("Couldn't reach the AI right now, try again in a bit.", ephemeral=True)
+            await ctx.send("Couldn't reach the AI right now, try again in a bit.", ephemeral=not public)
             return
 
         if len(summary) > EMBED_LIMIT:
@@ -153,8 +155,11 @@ class Summarise(commands.Cog):
             description=summary or "Couldn't make sense of that lot.",
             color=discord.Color.purple(),
         )
-        embed.set_footer(text=f"Last {hours}h · {len(lines)} messages")
-        await ctx.send(embed=embed, ephemeral=True)
+        footer = f"Last {hours}h · {len(lines)} messages"
+        if public:
+            footer += f" · requested by {ctx.author.display_name}"
+        embed.set_footer(text=footer)
+        await ctx.send(embed=embed, ephemeral=not public)
 
 
 async def setup(bot):
